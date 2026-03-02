@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blandskron - Dashboard</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 2rem;
+            background-color: #f9fafb;
+            color: #1f2937;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #e5e7eb;
+            padding-bottom: 1rem;
+            margin-bottom: 2rem;
+        }
+        .logout-btn {
+            color: #ef4444;
+            text-decoration: none;
+            font-weight: 500;
+        }
+        .logout-btn:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1>Dashboard Principal</h1>
+        <a href="{% url 'logout' %}" class="logout-btn">Cerrar Sesión</a>
+    </div>
+
+    <div>
+        <h2>¡Hola, {{ user.first_name|default:user.username }}! 👋</h2>
+        <p>Tu autenticación con Google fue exitosa.</p>
+        <p>Email registrado: <strong>{{ user.email }}</strong></p>
+    </div>
+
+</body>
+</html>
