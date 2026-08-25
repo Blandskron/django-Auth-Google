@@ -1,166 +1,189 @@
-# 🔐 Integración de Autenticación con Google (OAuth 2.0) en Django 6
+# Autenticación con Google en Django
 
-Este proyecto utiliza **Authlib** para gestionar el inicio de sesión con Google. Se eligió Authlib sobre opciones tradicionales (como `django-allauth`) debido a su ligereza, modularidad y excelente compatibilidad con las versiones más recientes de Django.
+Proyecto educativo que muestra, de principio a fin, cómo integrar Google OpenID Connect con el sistema de usuarios y sesiones de Django mediante Authlib. Incluye una página pública de acceso, un dashboard protegido, cierre de sesión seguro, Django Admin, tests, Docker y configuración mediante variables de entorno.
 
-## 🚀 Requisitos Previos
+## Qué aprenderás
 
-* Python 3.x
-* Django 6.x
-* Proyecto configurado en [Google Cloud Console](https://console.cloud.google.com/) con la API de Google+ / Google Identity habilitada.
+- El recorrido `URL → vista → autenticación → template → respuesta`.
+- Cómo `login_required` protege una vista y cómo Django conserva la sesión.
+- Cómo Google autentica al visitante y Django crea o reutiliza su usuario local.
+- Por qué OAuth usa una URL de callback y un valor `state`.
+- Cómo aislar secretos, ejecutar migraciones, usar el Admin y probar código sin llamar a Google.
 
-## 📦 1. Instalación
+## Tecnologías
 
-Instala la librería principal y las dependencias de red en tu entorno virtual:
+- Python 3.12 o superior y Django 6.0.
+- Authlib y Requests para Google OpenID Connect.
+- SQLite para mantener el laboratorio sencillo.
+- HTML, CSS, Docker y GitHub Actions.
+
+## Inicio rápido local
+
+Requisitos: Git y Python 3.12 o superior.
 
 ```bash
-pip install Authlib requests
-
+git clone https://github.com/Blandskron/auth-google-django.git
+cd auth-google-django/djago_auth
+python -m venv .venv
 ```
 
-## ⚙️ 2. Configuración en Google Cloud Console
+Activa el entorno:
 
-1. Ve a **API y servicios** > **Credenciales**.
-2. Crea o edita un **ID de cliente de OAuth 2.0** para Aplicación Web.
-3. **Orígenes autorizados de JavaScript:**
-* `http://127.0.0.1:8000`
-* `http://localhost:8000`
+```bash
+# Linux/macOS
+source .venv/bin/activate
 
-
-4. **URIs de redireccionamiento autorizados (CRÍTICO):**
-* `http://127.0.0.1:8000/auth/google/callback/`
-* `http://localhost:8000/auth/google/callback/`
-*(Nota: Asegúrate de incluir la barra `/` final para evitar el Error 400).*
-
-
-
-## 🛠️ 3. Configuración del Proyecto (Django)
-
-### `settings.py`
-
-Agrega las credenciales de Google y define las rutas de redirección.
-*⚠️ Advertencia de Seguridad: Nunca subas el `client_secret` en texto plano a tu repositorio. Usa variables de entorno.*
-
-```python
-# settings.py
-
-AUTHLIB_OAUTH_CLIENTS = {
-    'google': {
-        # Asegúrate de incluir el sufijo .apps.googleusercontent.com
-        'client_id': 'TU_CLIENT_ID_COMPLETO.apps.googleusercontent.com', 
-        'client_secret': 'TU_CLIENT_SECRET',
-    }
-}
-
-# Redirecciones de Django
-LOGIN_URL = 'login_page'
-LOGIN_REDIRECT_URL = 'dashboard'
-LOGOUT_REDIRECT_URL = 'login_page'
-
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
 ```
 
-### `urls.py`
+Instala y prepara la base de datos:
 
-Mapea las rutas de la interfaz y los endpoints de autenticación:
-
-```python
-# urls.py
-from django.urls import path
-from . import views
-
-urlpatterns = [
-    # Interfaz de usuario
-    path('', views.dashboard_page, name='dashboard'),
-    path('login/', views.login_page, name='login_page'),
-    path('logout/', views.logout_view, name='logout'),
-    
-    # Endpoints de Authlib
-    path('login/google/', views.login_with_google, name='login_with_google'),
-    path('auth/google/callback/', views.google_auth_callback, name='google_auth_callback'),
-]
-
+```bash
+python -m pip install -r requirements.txt
+python manage.py migrate
+python manage.py runserver
 ```
 
-### `views.py`
+Sin credenciales de Google el proyecto inicia igualmente y explica qué configuración falta. Visita <http://127.0.0.1:8000/>; un usuario anónimo será enviado a `/login/`.
 
-Implementación completa con manejo de errores y soporte para desarrollo local:
+## Configurar Google OAuth
 
-```python
-# views.py
-import os
-from django.shortcuts import render, redirect
-from django.urls import reverse
-from django.contrib.auth import login as django_login, logout as django_logout, get_user_model
-from django.contrib.auth.decorators import login_required
-from authlib.integrations.django_client import OAuth
+En Google Cloud Console crea un cliente OAuth 2.0 de tipo **Aplicación web**. Registra exactamente:
 
-# Habilitar HTTP para desarrollo local (eliminar o cambiar a '0' en producción)
-os.environ['AUTHLIB_INSECURE_TRANSPORT'] = '1'
+- Orígenes: `http://127.0.0.1:8000` y, si lo usarás, `http://localhost:8000`.
+- Callbacks: `http://127.0.0.1:8000/auth/google/callback/` y, si corresponde, `http://localhost:8000/auth/google/callback/`.
 
-User = get_user_model()
-oauth = OAuth()
+Define las variables antes de iniciar Django. `.env.example` sirve como catálogo; Django no carga archivos `.env` automáticamente en la ejecución local.
 
-oauth.register(
-    name='google',
-    server_metadata_url='[https://accounts.google.com/.well-known/openid-configuration](https://accounts.google.com/.well-known/openid-configuration)',
-    client_kwargs={'scope': 'openid email profile'}
-)
+```bash
+# Linux/macOS
+export GOOGLE_CLIENT_ID="tu-id.apps.googleusercontent.com"
+export GOOGLE_CLIENT_SECRET="tu-secreto"
+export OAUTH_ALLOW_INSECURE_HTTP=True
 
-def login_page(request):
-    if request.user.is_authenticated:
-        return redirect('dashboard')
-    return render(request, 'login.html')
-
-@login_required
-def dashboard_page(request):
-    return render(request, 'dashboard.html')
-
-def logout_view(request):
-    django_logout(request)
-    return redirect('login_page')
-
-def login_with_google(request):
-    redirect_uri = request.build_absolute_uri(reverse('google_auth_callback'))
-    return oauth.google.authorize_redirect(request, redirect_uri)
-
-def google_auth_callback(request):
-    try:
-        token = oauth.google.authorize_access_token(request)
-    except Exception as e:
-        print(f"🚨 ERROR OAUTH: {e}") 
-        return redirect('login_page')
-
-    user_info = token.get('userinfo')
-
-    if user_info:
-        email = user_info.get('email')
-        
-        user, created = User.objects.get_or_create(
-            username=email,
-            defaults={
-                'email': email,
-                'first_name': user_info.get('given_name', ''),
-                'last_name': user_info.get('family_name', ''),
-            }
-        )
-        django_login(request, user)
-        return redirect('dashboard') 
-    
-    return redirect('login_page')
-
+# Windows PowerShell
+$env:GOOGLE_CLIENT_ID="tu-id.apps.googleusercontent.com"
+$env:GOOGLE_CLIENT_SECRET="tu-secreto"
+$env:OAUTH_ALLOW_INSECURE_HTTP="True"
 ```
 
-## 🐛 Resolución de Errores Frecuentes (Troubleshooting)
+`OAUTH_ALLOW_INSECURE_HTTP=True` permite HTTP únicamente para este laboratorio local. En producción se debe usar HTTPS, `DEBUG=False`, una `SECRET_KEY` fuerte y hosts explícitos.
 
-1. **`Error 400: redirect_uri_mismatch`:**
-* **Causa:** La URL desde la que Django hace la petición no coincide exactamente con las registradas en Google Cloud.
-* **Solución:** Revisa las "URIs de redireccionamiento autorizados" en GCP. Asegúrate de incluir la barra final (`/`) y de usar el mismo dominio base (`127.0.0.1` vs `localhost`).
+Variables reconocidas:
 
+| Variable | Uso | Valor local por defecto |
+| --- | --- | --- |
+| `DEBUG` | Activa diagnóstico de Django | `True` |
+| `SECRET_KEY` | Firma sesiones y tokens internos | valor inseguro de desarrollo |
+| `ALLOWED_HOSTS` | Hosts separados por comas | `localhost,127.0.0.1` |
+| `TIME_ZONE` | Zona horaria | `America/Santiago` |
+| `GOOGLE_CLIENT_ID` | Identificador OAuth | vacío |
+| `GOOGLE_CLIENT_SECRET` | Secreto OAuth | vacío |
+| `OAUTH_ALLOW_INSECURE_HTTP` | Autoriza OAuth sobre HTTP local | `False` |
+| `DATABASE_PATH` | Ruta del archivo SQLite | `djago_auth/db.sqlite3` |
 
-2. **`🚨 ERROR OAUTH: invalid_claim: Invalid claim 'azp'`:**
-* **Causa:** El `client_id` registrado en `settings.py` no coincide con el que espera Google. Generalmente falta el sufijo final.
-* **Solución:** Asegúrate de que el ID termine estrictamente en `.apps.googleusercontent.com` y de que no haya espacios en blanco en la cadena.
+## Django Admin y superusuario
 
+El Admin está en <http://127.0.0.1:8000/admin/>. Allí puedes explorar usuarios, grupos y permisos incorporados por Django.
 
-3. **El login entra en un bucle infinito de redirecciones al callback:**
-* **Causa:** Authlib bloquea la petición por no usar HTTPS en local.
-* **Solución:** Asegúrate de tener `os.environ['AUTHLIB_INSECURE_TRANSPORT'] = '1'` en tu archivo de vistas mientras estés en desarrollo.
+La opción interactiva es:
+
+```bash
+python manage.py createsuperuser
+```
+
+Para un laboratorio automatizado puedes usar el comando idempotente del proyecto:
+
+```bash
+# Linux/macOS
+export DJANGO_SUPERUSER_USERNAME=admin
+export DJANGO_SUPERUSER_EMAIL=admin@example.com
+export DJANGO_SUPERUSER_PASSWORD='elige-una-clave-local'
+python manage.py create_educational_superuser
+```
+
+En PowerShell usa `$env:NOMBRE="valor"`. Si el nombre de usuario ya existe, el comando no crea duplicados ni cambia su contraseña.
+
+## Docker
+
+Requisitos: Docker Engine o Docker Desktop con Compose v2.
+
+```bash
+cp .env.example .env       # En PowerShell: Copy-Item .env.example .env
+# Edita .env y reemplaza credenciales y contraseñas de ejemplo.
+docker compose up --build
+```
+
+El contenedor aplica migraciones al iniciar y, cuando `DJANGO_CREATE_SUPERUSER=True`, ejecuta el comando idempotente de superusuario. SQLite se guarda en el volumen `sqlite_data`.
+
+```bash
+docker compose down                 # detener y conservar datos
+docker compose down --volumes       # reiniciar el laboratorio borrando su volumen
+```
+
+El segundo comando elimina los datos locales del laboratorio; úsalo solo si realmente quieres comenzar de cero.
+
+## Tests y comprobaciones
+
+Las pruebas simulan las respuestas de Authlib: no requieren internet ni credenciales reales.
+
+```bash
+cd djago_auth
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test --verbosity 2
+```
+
+Para Docker:
+
+```bash
+docker compose config
+docker compose build
+```
+
+GitHub Actions ejecuta las tres comprobaciones de Django en cada push y pull request.
+
+## Estructura
+
+```text
+auth-google-django/
+├── .github/workflows/django.yml       # integración continua
+├── docs/                              # arquitectura, estado y ayuda
+├── djago_auth/
+│   ├── autentication/                 # URLs, vistas, tests y comandos
+│   ├── djago_auth/                    # settings y URL raíz
+│   ├── static/css/styles.css
+│   ├── templates/                     # base, login y dashboard
+│   ├── manage.py
+│   └── requirements.txt
+├── .env.example                       # variables sin secretos reales
+├── compose.yaml
+├── docker-entrypoint.sh
+└── Dockerfile
+```
+
+El nombre histórico `autentication` se conserva para no romper imports y migraciones. La app no define modelos propios: reutiliza el modelo `User`, las sesiones, los grupos y permisos incluidos en Django.
+
+## Flujo educativo
+
+```text
+GET / → dashboard_page → @login_required
+                         └─ anónimo → GET /login/
+GET /login/google/ → Google → GET /auth/google/callback/
+callback → valida token → crea/reutiliza User → django_login() → GET /
+POST /logout/ + CSRF → django_logout() → GET /login/
+```
+
+Para cambiar una ruta revisa `autentication/urls.py`; para modificar el comportamiento, `views.py`; para la interfaz, `templates/` y `static/`; para variables globales, `djago_auth/settings.py`.
+
+## Documentación
+
+- [Arquitectura y conceptos](docs/ARCHITECTURE.md)
+- [Solución de problemas](docs/TROUBLESHOOTING.md)
+- [Estado y próximos pasos](docs/PROJECT_STATUS.md)
+- [Reglas para agentes y colaboradores](AGENTS.md)
+
+## Producción
+
+Este repositorio enseña desarrollo local: `runserver`, SQLite y el valor por defecto de `SECRET_KEY` no son una arquitectura de producción. Con `DEBUG=False`, los settings activan redirección HTTPS, cookies seguras y HSTS; ajusta `SECURE_HSTS_SECONDS` con cuidado para tu dominio. Antes de desplegar, usa una clave secreta externa y fuerte, hosts explícitos, un servidor WSGI/ASGI apropiado, almacenamiento persistente gestionado y ejecuta `python manage.py check --deploy` con los settings finales.
